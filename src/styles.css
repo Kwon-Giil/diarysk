@@ -1,19 +1,20 @@
-@import url("https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,640&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap");
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "IBM Plex Sans KR", sans-serif;
-  --font-display: "Fraunces", "IBM Plex Sans KR", serif;
-  --color-bg: #f3ecdf;
-  --color-surface: #fbf7f0;
-  --color-ink: #1f1a14;
-  --color-muted: #6d6458;
-  --color-line: #e4d8c6;
-  --color-seal: #9a3412;
-  --color-seal-fg: #fff8f3;
-  --color-mine: #f6ead8;
-  --color-warn: #f3e2d2;
-  --radius-card: 1rem;
+  --font-sans: "IBM Plex Sans KR", "Segoe UI", sans-serif;
+  --font-display: "IBM Plex Sans KR", "Segoe UI", sans-serif;
+  --color-bg: #1d2125;
+  --color-surface: #22272b;
+  --color-rail: #161a1d;
+  --color-ink: #dee4ea;
+  --color-muted: #9fadbc;
+  --color-line: #38414a;
+  --color-seal: #579dff;
+  --color-seal-fg: #0c1116;
+  --color-mine: #1c2b41;
+  --color-warn: #3a2a1a;
+  --radius-card: 0.375rem;
 }
 
 @layer base {
@@ -26,6 +27,7 @@
     background: var(--color-bg);
     color: var(--color-ink);
     font-family: var(--font-sans);
+    color-scheme: dark;
   }
 }
 
@@ -38,11 +40,11 @@
 @layer components {
   .field {
     width: 100%;
-    min-height: 2.75rem;
-    border-radius: 0.5rem;
+    min-height: 2.25rem;
+    border-radius: 0.25rem;
     border: 1px solid var(--color-line);
     background: var(--color-bg);
-    padding: 0.5rem 0.75rem;
+    padding: 0.4rem 0.65rem;
     color: var(--color-ink);
   }
 }

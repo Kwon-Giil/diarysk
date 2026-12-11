@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BookOpen,
   Check,
+  ChevronDown,
   PenLine,
   RotateCcw,
   Search,
@@ -115,6 +116,21 @@ function addDays(iso: string, days: number) {
   const date = new Date(`${iso}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
+}
+
+function planKey(id: string) {
+  return `PDS-${id.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
+}
+
+function when(stamp: string) {
+  const date = new Date(stamp);
+  if (Number.isNaN(date.getTime())) return stamp;
+  return new Intl.DateTimeFormat("ko-KR", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
 }
 
 export function DiaryApp() {
@@ -266,58 +282,36 @@ export function DiaryApp() {
   const selectedPlan = plans.find((plan) => plan.id === selectedId) ?? null;
 
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-4 py-6 sm:px-6">
-      <header className="mb-6 border-b border-line pb-5">
-        <p className="text-sm font-medium tracking-wide text-seal">서버에 남는 기록</p>
-        <h1 className="mt-1 font-display text-4xl font-semibold text-ink">Plan–Do–See</h1>
-        <p className="mt-2 max-w-2xl text-base leading-relaxed text-muted">
-          계획, 실행, 회고를 같은 계획 ID로 잇습니다. 로그인 전이므로 집계는 공개이고, 회고 문장만 민감으로 표시합니다.
-        </p>
-      </header>
+    <main className="min-h-screen lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)]">
+      <aside className="space-y-4 border-line bg-rail px-3 py-4 lg:min-h-screen lg:border-r">
+        <div className="px-2">
+          <p className="text-xs font-semibold tracking-wide text-muted">PLAN–DO–SEE</p>
+          <p className="mt-1 text-sm text-ink">서버에 남는 기록</p>
+        </div>
+        <label className="block px-2">
+          <span className="text-xs font-medium text-muted">책상</span>
+          <select
+            className="mt-1 h-9 w-full rounded border border-line bg-bg px-2 text-sm text-ink"
+            value={desk}
+            onChange={(event) => {
+              const next = event.target.value;
+              setDesk(next);
+              localStorage.setItem(DESK_KEY, next);
+              const owned = plans.find((plan) => plan.workspaceKey === next);
+              if (owned) setSelectedId(owned.id);
+            }}
+          >
+            {desks.map((key) => (
+              <option key={key} value={key}>
+                {key === "desk-self" ? "내 책상" : key === "desk-other" ? "다른 책상" : key}
+              </option>
+            ))}
+          </select>
+        </label>
 
-      {error ? (
-        <p className="mb-4 rounded-card border border-line bg-warn px-4 py-3 text-sm text-ink" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {syncing || toast ? (
-        <p
-          className="fixed bottom-4 left-1/2 z-20 max-w-sm -translate-x-1/2 rounded-full border border-line bg-surface px-4 py-2 text-center text-sm text-ink shadow-sm"
-          role="status"
-        >
-          {syncing ? "화면에 먼저 반영했습니다. 서버에 남기는 중" : toast}
-        </p>
-      ) : null}
-
-      <div className="grid gap-5 lg:grid-cols-[18rem_minmax(0,1fr)]">
-        <aside className="space-y-4">
-          <label className="block rounded-card border border-line bg-surface p-4">
-            <span className="text-sm font-medium text-ink">이 브라우저의 책상</span>
-            <select
-              className="mt-2 h-11 w-full rounded-lg border border-line bg-bg px-3 text-ink"
-              value={desk}
-              onChange={(event) => {
-                const next = event.target.value;
-                setDesk(next);
-                localStorage.setItem(DESK_KEY, next);
-                const owned = plans.find((plan) => plan.workspaceKey === next);
-                if (owned) setSelectedId(owned.id);
-              }}
-            >
-              {desks.map((key) => (
-                <option key={key} value={key}>
-                  {key === "desk-self" ? "내 책상 (desk-self)" : key === "desk-other" ? "다른 책상 (desk-other)" : key}
-                </option>
-              ))}
-            </select>
-            <span className="mt-2 block text-sm leading-relaxed text-muted">
-              새로고침 후에도 이 키가 남아 내 기록과 다른 사람 기록이 갈립니다. 계정은 아직 없습니다.
-            </span>
-          </label>
-
-          <PlanGroup title="내 계획" plans={mine} selectedId={selectedId} onSelect={setSelectedId} />
-          <PlanGroup title="회고에서 넘긴 다음 계획" plans={carried} selectedId={selectedId} onSelect={setSelectedId} />
-          <PlanGroup title="다른 사람 기록" plans={others} selectedId={selectedId} onSelect={setSelectedId} />
+        <PlanGroup title="내 계획" plans={mine} selectedId={selectedId} onSelect={setSelectedId} />
+        <PlanGroup title="회고에서 넘긴 다음 계획" plans={carried} selectedId={selectedId} onSelect={setSelectedId} />
+        <PlanGroup title="다른 사람 기록" plans={others} selectedId={selectedId} onSelect={setSelectedId} />
 
           <NewPlanForm
             onCreate={(title) => {
@@ -384,7 +378,21 @@ export function DiaryApp() {
           />
         </aside>
 
-        <section className="min-w-0">
+        <div className="min-w-0 px-4 py-4 sm:px-6">
+          <header className="mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-line pb-3">
+            <div>
+              <p className="text-xs text-muted">백로그</p>
+              <h1 className="text-xl font-semibold text-ink">계획 · 할 일 · 회고</h1>
+            </div>
+            <p className="max-w-md text-xs leading-relaxed text-muted">
+              로그인 전이라 집계는 공개이고, 회고 문장만 민감으로 표시합니다. 책상 키는 이 브라우저에 남습니다.
+            </p>
+          </header>
+          {error ? (
+            <p className="mb-4 rounded border border-line bg-warn px-3 py-2 text-sm text-ink" role="alert">
+              {error}
+            </p>
+          ) : null}
           {loading && plans.length === 0 ? <p className="text-muted">기록을 불러오는 중</p> : null}
           {!open && selectedPlan ? (
             <p className="text-muted">{selectedPlan.title} 기록을 여는 중</p>
@@ -700,6 +708,8 @@ export function DiaryApp() {
               <ReflectionPanel
                 plan={open.plan}
                 reflection={open.reflection}
+                carried={plans.find((plan) => plan.carriedFromPlanId === open.plan.id) ?? null}
+                onOpen={setSelectedId}
                 onSave={(input) => {
                   const plan = open.plan;
                   const snap = { detail, plans };
@@ -775,8 +785,15 @@ export function DiaryApp() {
               />
             </article>
           ) : null}
-        </section>
-      </div>
+        </div>
+      {syncing || toast ? (
+        <p
+          className="fixed bottom-4 left-1/2 z-20 max-w-sm -translate-x-1/2 rounded-full border border-line bg-surface px-4 py-2 text-center text-sm text-ink shadow-sm"
+          role="status"
+        >
+          {syncing ? "화면에 먼저 반영했습니다. 서버에 남기는 중" : toast}
+        </p>
+      ) : null}
     </main>
   );
 }
@@ -792,29 +809,39 @@ function PlanGroup({
   selectedId: string | null;
   onSelect: (id: string) => void;
 }) {
+  const [open, setOpen] = useState(true);
   return (
     <div>
-      <h2 className="mb-2 text-sm font-medium text-muted">{title}</h2>
-      <ul className="space-y-2">
-        {plans.length === 0 ? <li className="text-sm text-muted">없음</li> : null}
-        {plans.map((plan) => (
-          <li key={plan.id}>
-            <button
-              type="button"
-              onClick={() => onSelect(plan.id)}
-              className={
-                "w-full rounded-card border px-3 py-3 text-left " +
-                (plan.id === selectedId ? "border-seal bg-mine" : "border-line bg-surface")
-              }
-            >
-              <span className="block font-medium text-ink">{plan.title}</span>
-              <span className="mt-1 block text-sm text-muted">
-                {plan.periodStart} – {plan.periodEnd} · 할 일 {plan.taskCount}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <button type="button" className="flex w-full items-center gap-1 px-2 py-1 text-left text-xs font-semibold text-muted" onClick={() => setOpen((value) => !value)}>
+        <ChevronDown className={"size-3.5 " + (open ? "" : "-rotate-90")} aria-hidden="true" />
+        {title}
+        <span className="ml-auto">{plans.length}</span>
+      </button>
+      {open ? (
+        <ul>
+          {plans.length === 0 ? <li className="px-2 py-1 text-xs text-muted">없음</li> : null}
+          {plans.map((plan) => (
+            <li key={plan.id}>
+              <button
+                type="button"
+                onClick={() => onSelect(plan.id)}
+                className={
+                  "flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-sm " +
+                  (plan.id === selectedId ? "bg-mine text-ink" : "text-ink hover:bg-surface")
+                }
+              >
+                <span className="mt-0.5 shrink-0 font-mono text-[11px] text-seal">{planKey(plan.id)}</span>
+                <span className="min-w-0">
+                  <span className="block truncate">{plan.title}</span>
+                  <span className="block text-[11px] text-muted">
+                    {plan.periodStart.slice(5)}–{plan.periodEnd.slice(5)} · {plan.taskCount}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -904,18 +931,16 @@ function PlanCard({
     setExpectedNull(plan.expectedMinutes === null);
   }, [editing, plan.id, plan.title, plan.periodStart, plan.periodEnd, plan.priority, plan.successCriteria, plan.expectedMinutes]);
 
-  const latest = revisions[0];
-
   return (
     <section className="rounded-card border border-line bg-surface p-4 sm:p-5" data-plan-id={plan.id}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="flex items-center gap-2 text-sm text-muted">
-            <BookOpen className="size-4 text-seal" aria-hidden="true" />
-            {mine ? "내 계획" : "다른 사람 계획"} · ID는 수정해도 그대로
+          <p className="flex items-center gap-2 text-xs text-muted">
+            <BookOpen className="size-3.5 text-seal" aria-hidden="true" />
+            <span className="font-mono text-seal">{planKey(plan.id)}</span>
+            {mine ? "내 계획" : "다른 사람 계획"} · 고쳐도 이 키는 유지
           </p>
-          <h2 className="mt-1 break-words font-display text-3xl font-semibold">{plan.title}</h2>
-          <p className="mt-1 break-all font-mono text-xs text-muted">{plan.id}</p>
+          <h2 className="mt-1 break-words text-2xl font-semibold">{plan.title}</h2>
         </div>
         <div className="flex shrink-0 gap-2">
           {mine ? (
@@ -1002,29 +1027,7 @@ function PlanCard({
         </form>
       ) : null}
 
-      {latest ? (
-        <div className="mt-4 overflow-x-auto border-t border-line pt-4">
-          <h3 className="text-sm font-medium">수정 전후 · 계획 ID는 {plan.id.slice(0, 8)} 유지</h3>
-          <table className="mt-2 w-full min-w-[28rem] text-left text-sm">
-            <thead className="text-muted">
-              <tr>
-                <th className="py-2 font-medium">항목</th>
-                <th className="py-2 font-medium">이전 #{latest.revisionNo}</th>
-                <th className="py-2 font-medium">현재</th>
-              </tr>
-            </thead>
-            <tbody>
-              <Compare label="이름" before={latest.title} after={plan.title} />
-              <Compare label="기간" before={`${latest.periodStart} – ${latest.periodEnd}`} after={`${plan.periodStart} – ${plan.periodEnd}`} />
-              <Compare label="우선순위" before={latest.priority} after={plan.priority} />
-              <Compare label="성공 기준" before={latest.successCriteria} after={plan.successCriteria} />
-              <Compare label="예상 분" before={shownNum(latest.expectedMinutes)} after={shownNum(plan.expectedMinutes)} />
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p className="mt-4 text-sm text-muted">아직 수정 이력이 없습니다. 고치면 이전 값이 별도 행으로 남습니다.</p>
-      )}
+      <RevisionLog plan={plan} revisions={revisions} />
     </section>
   );
 }
@@ -1127,25 +1130,21 @@ function TaskBoard(props: {
         />
       ) : null}
 
-      <ul className="mt-4 space-y-3">
-        {props.tasks.length === 0 ? <li className="text-sm text-muted">조건에 맞는 할 일이 없습니다.</li> : null}
+      <ul className="mt-2 divide-y divide-line overflow-hidden rounded border border-line">
+        {props.tasks.length === 0 ? <li className="px-3 py-3 text-sm text-muted">조건에 맞는 할 일이 없습니다.</li> : null}
         {props.tasks.map((task) => (
-          <li key={task.id} className="rounded-lg border border-line bg-bg p-3" data-task-id={task.id}>
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="break-words font-medium">{task.title}</p>
-                <p className="mt-1 text-sm text-muted">
-                  {task.taskDate}
-                  {task.deadline ? ` · 마감 ${task.deadline}` : " · 마감 null"} · 우선순위 {task.priority || "빈 문자열"} ·{" "}
-                  {STATUS_LABEL[task.status]} · {MARK_LABEL[task.progressMark]}
-                </p>
-                <p className="mt-1 break-all font-mono text-xs text-muted">
-                  id {task.id} · tags {JSON.stringify(task.tags)} · expected {shownNum(task.expectedMinutes)} · note{" "}
-                  {shown(task.note)}
-                </p>
-              </div>
+          <li key={task.id} className="bg-bg px-3 py-2" data-task-id={task.id}>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[11px] text-seal">{planKey(task.id)}</span>
+              <p className="min-w-0 flex-1 truncate text-sm">{task.title}</p>
+              <span className="rounded bg-surface px-1.5 py-0.5 text-[11px] text-muted">{task.priority || "빈"}</span>
+              <span className="rounded bg-mine px-1.5 py-0.5 text-[11px]">{STATUS_LABEL[task.status]}</span>
+              <span className="text-[11px] text-muted">{task.taskDate.slice(5)}</span>
             </div>
-            <div className="mt-3 flex flex-wrap gap-2">
+            <p className="mt-1 text-[11px] text-muted">
+              {task.deadline ? `마감 ${task.deadline}` : "마감 null"} · {MARK_LABEL[task.progressMark]} · expected {shownNum(task.expectedMinutes)} · note {shown(task.note)} · tags {JSON.stringify(task.tags)}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
               {task.status === "done" ? (
                 <button type="button" className="inline-flex h-11 items-center gap-2 rounded-lg border border-line bg-surface px-3" onClick={() => props.onRevert(task.id)}>
                   <RotateCcw className="size-4" aria-hidden="true" />
@@ -1297,10 +1296,14 @@ function ExecutionList({
 function ReflectionPanel({
   plan,
   reflection,
+  carried,
+  onOpen,
   onSave,
 }: {
   plan: Plan;
   reflection: Reflection | null;
+  carried: Plan | null;
+  onOpen: (id: string) => void;
   onSave: (input: { concentration: number; body: string; nextPlanNote: string }) => void;
 }) {
   const [concentration, setConcentration] = useState(reflection?.concentration ?? 70);
@@ -1321,7 +1324,7 @@ function ReflectionPanel({
 
   return (
     <section className="rounded-card border border-line bg-surface p-4 sm:p-5">
-      <h2 className="font-display text-2xl font-semibold">회고</h2>
+      <h2 className="text-lg font-semibold">회고 · {planKey(plan.id)}</h2>
       <p className="mt-3 rounded-lg bg-warn px-3 py-3 text-sm leading-relaxed" data-public-notice>
         {NOTICE}
       </p>
@@ -1337,14 +1340,31 @@ function ReflectionPanel({
           <Fact label="예상 합" value={shownNum(reflection.expectedMinutes)} />
           <Fact label="실제 합" value={shownNum(reflection.actualMinutes)} />
           <Fact label="차이 (예상−실제)" value={gap === null ? "둘 중 하나가 null" : String(gap)} />
-          <div className="rounded-lg border border-seal bg-warn px-3 py-2 sm:col-span-3">
+          <div className="rounded border border-seal bg-warn px-3 py-2 sm:col-span-3">
             <p className="text-sm font-medium text-seal">민감 · 회고 문장</p>
             <p className="mt-1 break-words text-sm">{reflection.body || "빈 문자열"}</p>
-            <p className="mt-2 text-sm text-muted">다음 계획으로 넘긴 문장: {reflection.nextPlanNote}</p>
+            <p className="mt-2 text-sm text-muted">넘기려 적어 둔 문장: {reflection.nextPlanNote}</p>
           </div>
         </div>
       ) : (
         <p className="mt-3 text-sm text-muted">아직 이 계획의 회고가 없습니다. 집계는 저장 시점에 서버가 다시 셉니다.</p>
+      )}
+
+      {carried ? (
+        <div className="mt-4 rounded border border-seal bg-mine p-3" data-carried-to={carried.id}>
+          <p className="text-sm font-medium text-seal">다음 주로 반영됨</p>
+          <p className="mt-1 text-sm text-muted">이 회고의 문장과 집중도가 아래 계획에 들어가 있습니다. 열어서 확인할 수 있습니다.</p>
+          <button type="button" className="mt-2 w-full rounded border border-line bg-bg px-3 py-2 text-left" onClick={() => onOpen(carried.id)}>
+            <span className="font-mono text-xs text-seal">{planKey(carried.id)}</span>
+            <span className="mt-1 block font-medium">{carried.title}</span>
+            <span className="mt-1 block text-sm text-muted">
+              {carried.periodStart} – {carried.periodEnd} · 집중도 {carried.carriedConcentration ?? "없음"}
+            </span>
+            <span className="mt-1 block text-sm">넘긴 문장: {carried.successCriteria || "빈 문자열"}</span>
+          </button>
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-muted">아직 다음 주 계획에 연결되어 있지 않습니다. 아래 버튼으로 넘기면 여기에 그 계획이 남습니다.</p>
       )}
 
       <form
@@ -1397,6 +1417,93 @@ function Field({ label, children, wide }: { label: string; children: ReactNode; 
       {children}
     </label>
   );
+}
+
+function RevisionLog({ plan, revisions }: { plan: Plan; revisions: Revision[] }) {
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
+  const ordered = [...revisions].sort((a, b) => b.revisionNo - a.revisionNo);
+
+  return (
+    <div className="mt-4 border-t border-line pt-3">
+      <button
+        type="button"
+        className="flex items-center gap-2 text-sm text-muted"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+      >
+        <ChevronDown className={"size-4 " + (open ? "" : "-rotate-90")} aria-hidden="true" />
+        수정 이력 {ordered.length}
+      </button>
+      {open ? (
+        ordered.length === 0 ? (
+          <p className="mt-2 text-sm text-muted">아직 없습니다. 계획을 고치면 이전 값이 여기에 쌓입니다.</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-line rounded border border-line">
+            {ordered.map((revision, index) => {
+              const after = index === 0 ? plan : ordered[index - 1];
+              const rows = diffRows(revision, after);
+              const selected = picked === revision.id;
+              return (
+                <li key={revision.id}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-bg"
+                    onClick={() => setPicked(selected ? null : revision.id)}
+                  >
+                    <span className="font-mono text-xs text-seal">#{revision.revisionNo}</span>
+                    <span className="text-muted">{when(revision.revisedAt)}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {rows.length === 0 ? "값 변화 없음" : rows.map((row) => row.label).join(", ")}
+                    </span>
+                  </button>
+                  {selected ? (
+                    rows.length === 0 ? (
+                      <p className="px-3 pb-3 text-sm text-muted">이 시점과 그 다음 상태가 같습니다.</p>
+                    ) : (
+                      <table className="mb-2 w-full text-left text-sm">
+                        <thead className="text-xs text-muted">
+                          <tr>
+                            <th className="px-3 py-1 font-medium">항목</th>
+                            <th className="px-3 py-1 font-medium">고치기 전</th>
+                            <th className="px-3 py-1 font-medium">고친 뒤</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((row) => (
+                            <Compare key={row.label} label={row.label} before={row.before} after={row.after} />
+                          ))}
+                        </tbody>
+                      </table>
+                    )
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )
+      ) : null}
+    </div>
+  );
+}
+
+function diffRows(before: Revision, after: Revision | Plan) {
+  const rows = [
+    { label: "이름", before: before.title, after: after.title },
+    {
+      label: "기간",
+      before: `${before.periodStart} – ${before.periodEnd}`,
+      after: `${after.periodStart} – ${after.periodEnd}`,
+    },
+    { label: "우선순위", before: before.priority || "빈 문자열", after: after.priority || "빈 문자열" },
+    {
+      label: "성공 기준",
+      before: before.successCriteria || "빈 문자열",
+      after: after.successCriteria || "빈 문자열",
+    },
+    { label: "예상 분", before: shownNum(before.expectedMinutes), after: shownNum(after.expectedMinutes) },
+  ];
+  return rows.filter((row) => row.before !== row.after);
 }
 
 function Compare({ label, before, after }: { label: string; before: string; after: string }) {
