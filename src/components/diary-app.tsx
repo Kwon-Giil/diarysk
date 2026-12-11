@@ -1461,20 +1461,40 @@ function RevisionLog({ plan, revisions }: { plan: Plan; revisions: Revision[] })
                     rows.length === 0 ? (
                       <p className="px-3 pb-3 text-sm text-muted">이 시점과 그 다음 상태가 같습니다.</p>
                     ) : (
-                      <table className="mb-2 w-full text-left text-sm">
-                        <thead className="text-xs text-muted">
-                          <tr>
-                            <th className="px-3 py-1 font-medium">항목</th>
-                            <th className="px-3 py-1 font-medium">고치기 전</th>
-                            <th className="px-3 py-1 font-medium">고친 뒤</th>
-                          </tr>
-                        </thead>
-                        <tbody>
+                      <div className="overflow-x-auto px-3 pb-3">
+                        {/* 모바일: 세로 카드 / 데스크탑: 가로 테이블 */}
+                        <div className="space-y-2 sm:hidden">
                           {rows.map((row) => (
-                            <Compare key={row.label} label={row.label} before={row.before} after={row.after} />
+                            <div key={row.label} className="rounded border border-line bg-bg p-3 text-sm">
+                              <div className="mb-1 text-xs font-medium text-muted">{row.label}</div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <div className="text-[11px] text-muted">고치기 전</div>
+                                  <div className="break-words">{row.before}</div>
+                                </div>
+                                <div>
+                                  <div className="text-[11px] text-muted">고친 뒤</div>
+                                  <div className="break-words">{row.after}</div>
+                                </div>
+                              </div>
+                            </div>
                           ))}
-                        </tbody>
-                      </table>
+                        </div>
+                        <table className="mb-2 hidden w-full min-w-[36rem] text-left text-sm sm:table">
+                          <thead className="text-xs text-muted">
+                            <tr>
+                              <th className="w-24 px-3 py-1 font-medium">항목</th>
+                              <th className="px-3 py-1 font-medium">고치기 전</th>
+                              <th className="px-3 py-1 font-medium">고친 뒤</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rows.map((row) => (
+                              <Compare key={row.label} label={row.label} before={row.before} after={row.after} />
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )
                   ) : null}
                 </li>
