@@ -11,6 +11,7 @@ import {
   completeTask,
   createPlan,
   createTask,
+  deletePlan,
   deleteTask,
   getPlanDetail,
   listPlans,
@@ -115,7 +116,7 @@ export function DiaryApp() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
-  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
@@ -208,6 +209,7 @@ export function DiaryApp() {
 
   async function run(action: () => Promise<void>) {
     setError("");
+    setNotice("");
     try {
       await action();
     } catch (err) {
@@ -229,6 +231,9 @@ export function DiaryApp() {
         <p className="mb-4 rounded-card border border-line bg-warn px-4 py-3 text-sm text-ink" role="alert">
           {error}
         </p>
+      ) : null}
+      {notice ? (
+        <p className="mb-4 rounded-card border border-line bg-mine px-4 py-3 text-sm text-ink">{notice}</p>
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-[18rem_minmax(0,1fr)]">
@@ -293,6 +298,22 @@ export function DiaryApp() {
                 editing={editingPlan}
                 mine={detail.plan.workspaceKey === desk}
                 onEdit={() => setEditingPlan((value) => !value)}
+                onDelete={() =>
+                  run(async () => {
+                    const title = detail.plan.title;
+                    if (!window.confirm(`「${title}」과 그 할 일, 실행, 회고를 삭제합니다. 되돌릴 수 없습니다.`)) return;
+                    await deletePlan({ data: { planId: detail.plan.id } });
+                    setEditingPlan(false);
+                    const rows = await listPlans();
+                    setPlans(rows);
+                    const next =
+                      rows.find((row) => row.workspaceKey === desk)?.id ?? rows[0]?.id ?? null;
+                    setSelectedId(next);
+                    if (next) await refreshDetail(next);
+                    else setDetail(null);
+                    setNotice(`「${title}」을 삭제했습니다.`);
+                  })
+                }
                 onSave={(input) =>
                   run(async () => {
                     await updatePlan({ data: { ...input, planId: detail.plan.id } });
@@ -401,9 +422,15 @@ export function DiaryApp() {
                 reflection={detail.reflection}
                 onSave={(input) =>
                   run(async () => {
-                    await saveReflection({ data: { planId: detail.plan.id, ...input } });
-                    await refreshPlans();
+                    const saved = await saveReflection({ data: { planId: detail.plan.id, ...input } });
+                    const rows = await refreshPlans();
                     await refreshDetail(detail.plan.id);
+                    const next = rows.find((plan) => plan.id === saved.next_plan_id);
+                    setNotice(
+                      next
+                        ? `회고를 이 계획에 저장했습니다. 다음 계획 「${next.title}」에도 그 문장과 집중도를 넣었습니다. 왼쪽 「회고에서 넘긴 다음 계획」에서 여세요.`
+                        : "회고를 저장했습니다. 왼쪽 「회고에서 넘긴 다음 계획」에서 넘긴 문장을 확인하세요.",
+                    );
                   })
                 }
               />
@@ -500,6 +527,7 @@ function PlanCard({
   editing,
   mine,
   onEdit,
+  onDelete,
   onSave,
 }: {
   plan: Plan;
@@ -507,6 +535,7 @@ function PlanCard({
   editing: boolean;
   mine: boolean;
   onEdit: () => void;
+  onDelete: () => void;
   onSave: (input: {
     workspaceKey: string;
     title: string;
@@ -548,21 +577,36 @@ function PlanCard({
           <h2 className="mt-1 break-words font-display text-3xl font-semibold">{plan.title}</h2>
           <p className="mt-1 break-all font-mono text-xs text-muted">{plan.id}</p>
         </div>
-        <button type="button" className="inline-flex h-11 items-center gap-2 rounded-lg border border-line px-3" onClick={onEdit}>
-          <PenLine className="size-4" aria-hidden="true" />
-          수정
-        </button>
+        <div className="flex shrink-0 gap-2">
+          {mine ? (
+            <button
+              type="button"
+              className="inline-flex h-11 items-center gap-2 rounded-lg border border-line px-3"
+              onClick={onDelete}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+              삭제
+            </button>
+          ) : null}
+          <button type="button" className="inline-flex h-11 items-center gap-2 rounded-lg border border-line px-3" onClick={onEdit}>
+            <PenLine className="size-4" aria-hidden="true" />
+            수정
+          </button>
+        </div>
       </div>
 
       <dl className="mt-4 grid gap-3 sm:grid-cols-2">
         <Fact label="기간" value={`${plan.periodStart} – ${plan.periodEnd}`} />
         <Fact label="우선순위" value={plan.priority || "빈 문자열"} />
-        <Fact label="성공 기준" value={plan.successCriteria || "빈 문자열"} />
+        <Fact
+          label={plan.carriedFromPlanId ? "회고에서 넘긴 문장" : "성공 기준"}
+          value={plan.successCriteria || "빈 문자열"}
+        />
         <Fact label="예상 시간" value={plan.expectedMinutes === null ? "null" : `${plan.expectedMinutes}분`} />
       </dl>
-      {plan.carriedConcentration !== null ? (
-        <p className="mt-3 rounded-lg bg-mine px-3 py-2 text-sm">
-          이전 회고에서 넘어온 집중도 {plan.carriedConcentration}
+      {plan.carriedFromPlanId ? (
+        <p className="mt-3 rounded-lg bg-mine px-3 py-2 text-sm leading-relaxed">
+          이전 회고에서 넘어왔습니다. 집중도 {plan.carriedConcentration ?? "없음"}. 넘긴 문장은 위 「회고에서 넘긴 문장」입니다.
         </p>
       ) : null}
 
@@ -963,35 +1007,36 @@ function ReflectionPanel({
         <p className="mt-3 text-sm text-muted">아직 이 계획의 회고가 없습니다. 집계는 저장 시점에 서버가 다시 셉니다.</p>
       )}
 
-      {!plan.carriedFromPlanId ? (
-        <form
-          className="mt-4 grid gap-3 border-t border-line pt-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onSave({ concentration, body, nextPlanNote });
-          }}
-        >
-          <Field label="집중도 1–100">
-            <input
-              className="field"
-              inputMode="numeric"
-              min={1}
-              max={100}
-              value={concentration}
-              onChange={(event) => setConcentration(Number(event.target.value || 1))}
-            />
-          </Field>
-          <Field label="회고 문장 (민감으로 표시, 숨기지는 않음)">
-            <textarea className="field min-h-20" value={body} onChange={(event) => setBody(event.target.value)} />
-          </Field>
-          <Field label="다음 계획에 남길 문장">
-            <input className="field" required value={nextPlanNote} onChange={(event) => setNextPlanNote(event.target.value)} />
-          </Field>
-          <button type="submit" className="h-11 rounded-lg bg-seal px-4 font-medium text-seal-fg">
-            집계하고 다음 계획에 반영
-          </button>
-        </form>
-      ) : null}
+      <form
+        className="mt-4 grid gap-3 border-t border-line pt-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSave({ concentration, body, nextPlanNote });
+        }}
+      >
+        <Field label="집중도 1–100">
+          <input
+            className="field"
+            inputMode="numeric"
+            min={1}
+            max={100}
+            value={concentration}
+            onChange={(event) => setConcentration(Number(event.target.value || 1))}
+          />
+        </Field>
+        <Field label="회고 문장 (민감으로 표시, 숨기지는 않음)">
+          <textarea className="field min-h-20" value={body} onChange={(event) => setBody(event.target.value)} />
+        </Field>
+        <Field label="다음 주로 넘길 문장">
+          <input className="field" required value={nextPlanNote} onChange={(event) => setNextPlanNote(event.target.value)} />
+        </Field>
+        <p className="text-sm leading-relaxed text-muted">
+          저장하면 이 계획의 회고 문장·집중도·집계가 바뀌고, 기간이 끝난 다음 날부터 7일짜리 계획의 이름과 넘긴 문장·집중도도 같이 고쳐집니다.
+        </p>
+        <button type="submit" className="h-11 rounded-lg bg-seal px-4 font-medium text-seal-fg">
+          회고 저장하고 다음 주로 넘기기
+        </button>
+      </form>
     </section>
   );
 }

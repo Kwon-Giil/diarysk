@@ -590,6 +590,18 @@ export const completeTask = createServerFn({ method: "POST" })
     return { id, inserted: inserted.length > 0 };
   });
 
+export const deletePlan = createServerFn({ method: "POST" })
+  .validator(z.object({ planId: idStr }))
+  .handler(async ({ data }) => {
+    const sql = await db();
+    const rows = await sql.query<{ id: string }>(
+      "delete from plans where id = $1::uuid returning id::text",
+      [data.planId],
+    );
+    if (!rows[0]) throw new Error("계획을 찾을 수 없습니다.");
+    return { id: rows[0].id };
+  });
+
 export const saveReflection = createServerFn({ method: "POST" })
   .validator(
     z.object({
@@ -647,7 +659,7 @@ export const saveReflection = createServerFn({ method: "POST" })
            success_criteria, expected_minutes, carried_concentration, carried_from_plan_id
          )
          select $6::uuid, workspace_key,
-           '다음 계획',
+           left($4, 80),
            period_end + 1,
            period_end + 7,
            priority,
@@ -657,14 +669,45 @@ export const saveReflection = createServerFn({ method: "POST" })
            id
          from src
          on conflict (carried_from_plan_id) do update set
+           title = excluded.title,
+           period_start = excluded.period_start,
+           period_end = excluded.period_end,
            carried_concentration = excluded.carried_concentration,
            success_criteria = excluded.success_criteria,
            priority = excluded.priority,
            updated_at = now()
          returning id
+       ),
+       carry_rev as (
+         insert into plan_revisions (
+           id, plan_id, revision_no, title, period_start, period_end, priority,
+           success_criteria, expected_minutes
+         )
+         select $7::uuid, p.id,
+           coalesce((select max(revision_no) from plan_revisions r where r.plan_id = p.id), 0) + 1,
+           p.title, p.period_start, p.period_end, p.priority, p.success_criteria, p.expected_minutes
+         from plans p
+         where p.carried_from_plan_id = $1::uuid
+           and exists (select 1 from nxt)
+           and (
+             p.title is distinct from left($4, 80)
+             or p.success_criteria is distinct from $4
+             or p.carried_concentration is distinct from $2
+             or p.period_start is distinct from (select period_end + 1 from src)
+             or p.period_end is distinct from (select period_end + 7 from src)
+           )
+         returning plan_id
        )
        select (select id from saved) as id, (select id from nxt) as next_plan_id`,
-      [data.planId, data.concentration, data.body, data.nextPlanNote, crypto.randomUUID(), crypto.randomUUID()],
+      [
+        data.planId,
+        data.concentration,
+        data.body,
+        data.nextPlanNote,
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+      ],
     );
     if (!rows[0]?.id) throw new Error("계획을 찾을 수 없습니다.");
     return rows[0];
