@@ -1,0 +1,48 @@
+@import url("https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,640&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap");
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans KR", sans-serif;
+  --font-display: "Fraunces", "IBM Plex Sans KR", serif;
+  --color-bg: #f3ecdf;
+  --color-surface: #fbf7f0;
+  --color-ink: #1f1a14;
+  --color-muted: #6d6458;
+  --color-line: #e4d8c6;
+  --color-seal: #9a3412;
+  --color-seal-fg: #fff8f3;
+  --color-mine: #f6ead8;
+  --color-warn: #f3e2d2;
+  --radius-card: 1rem;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  body {
+    background: var(--color-bg);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+
+@layer components {
+  .field {
+    width: 100%;
+    min-height: 2.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--color-line);
+    background: var(--color-bg);
+    padding: 0.5rem 0.75rem;
+    color: var(--color-ink);
+  }
+}
