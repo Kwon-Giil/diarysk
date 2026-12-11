@@ -364,24 +364,23 @@ export const getPlanDetail = createServerFn({ method: "GET" })
   });
 
 export const createPlan = createServerFn({ method: "POST" })
-  .validator(planWrite)
+  .validator(planWrite.extend({ id: idStr }))
   .handler(async ({ data }) => {
     if (data.periodEnd < data.periodStart) {
       throw new Error("기간의 끝은 시작보다 빠를 수 없습니다.");
     }
     const sql = await db();
-    const id = crypto.randomUUID();
     await sql`
       insert into plans (
         id, workspace_key, title, period_start, period_end, priority,
         success_criteria, expected_minutes
       ) values (
-        ${id}::uuid, ${data.workspaceKey}, ${data.title}, ${data.periodStart}::date,
+        ${data.id}::uuid, ${data.workspaceKey}, ${data.title}, ${data.periodStart}::date,
         ${data.periodEnd}::date, ${data.priority}, ${data.successCriteria},
         ${data.expectedMinutes}
       )
     `;
-    return { id };
+    return { id: data.id };
   });
 
 export const updatePlan = createServerFn({ method: "POST" })
@@ -446,7 +445,7 @@ const taskWrite = z.object({
 });
 
 export const createTask = createServerFn({ method: "POST" })
-  .validator(taskWrite)
+  .validator(taskWrite.extend({ id: idStr }))
   .handler(async ({ data }) => {
     const sql = await db();
     const plans = await sql<{ workspace_key: string }>`
@@ -454,7 +453,6 @@ export const createTask = createServerFn({ method: "POST" })
     `;
     const plan = plans[0];
     if (!plan) throw new Error("계획을 찾을 수 없습니다.");
-    const id = crypto.randomUUID();
     await sql.query(
       `insert into tasks (
          id, plan_id, workspace_key, title, task_date, deadline, priority, tags,
@@ -463,7 +461,7 @@ export const createTask = createServerFn({ method: "POST" })
          $1::uuid, $2::uuid, $3, $4, $5::date, $6::date, $7, $8::text[], $9, $10, $11, $12
        )`,
       [
-        id,
+        data.id,
         data.planId,
         plan.workspace_key,
         data.title,
@@ -477,7 +475,7 @@ export const createTask = createServerFn({ method: "POST" })
         data.progressMark,
       ],
     );
-    return { id };
+    return { id: data.id };
   });
 
 export const updateTask = createServerFn({ method: "POST" })

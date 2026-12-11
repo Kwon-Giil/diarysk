@@ -111,13 +111,22 @@ function shownNum(value: number | null) {
   return String(value);
 }
 
+function addDays(iso: string, days: number) {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
 export function DiaryApp() {
   const [desk, setDesk] = useState(DEFAULT_DESK);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
   const [loading, setLoading] = useState(true);
+  const [detailPending, setDetailPending] = useState(false);
+  const [qInput, setQInput] = useState("");
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
@@ -129,8 +138,12 @@ export function DiaryApp() {
   const [taskEditor, setTaskEditor] = useState<"new" | string | null>(null);
   const [taskDraft, setTaskDraft] = useState<TaskDraft>(blankTask());
   const [actualMinutes, setActualMinutes] = useState(25);
+  const [syncing, setSyncing] = useState(false);
   const inflight = useRef(new Set<string>());
   const completeKeys = useRef<Record<string, string>>({});
+  const ticket = useRef(0);
+  const skipFetch = useRef<string | null>(null);
+  const toastTicket = useRef(0);
 
   useEffect(() => {
     const stored = localStorage.getItem(DESK_KEY);
@@ -138,18 +151,52 @@ export function DiaryApp() {
     else localStorage.setItem(DESK_KEY, DEFAULT_DESK);
   }, []);
 
-  async function refreshPlans(prefer?: string) {
-    const rows = await listPlans();
-    setPlans(rows);
-    setSelectedId((current) => prefer ?? current ?? rows.find((row) => row.workspaceKey === desk)?.id ?? rows[0]?.id ?? null);
-    return rows;
+  useEffect(() => {
+    const handle = window.setTimeout(() => setQ(qInput), 280);
+    return () => window.clearTimeout(handle);
+  }, [qInput]);
+
+  function say(message: string) {
+    const token = ++toastTicket.current;
+    setToast(message);
+    window.setTimeout(() => {
+      if (toastTicket.current === token) setToast("");
+    }, 2800);
   }
 
-  async function refreshDetail(planId: string) {
-    const next = await getPlanDetail({
-      data: { planId, q, status: status as "" | Task["status"], priority: priorityFilter, sort, dir },
-    });
-    setDetail(next);
+  function commit(work: () => Promise<void>, undo: () => void) {
+    const token = ++ticket.current;
+    setError("");
+    setSyncing(true);
+    void work()
+      .catch((err: unknown) => {
+        if (token !== ticket.current) return;
+        undo();
+        setError(err instanceof Error ? err.message : "저장하지 못했습니다. 방금 화면은 되돌렸습니다.");
+      })
+      .finally(() => {
+        if (token === ticket.current) setSyncing(false);
+      });
+  }
+
+  async function settle(planId: string) {
+    const token = ticket.current;
+    const [rows, next] = await Promise.all([
+      listPlans(),
+      getPlanDetail({
+        data: {
+          planId,
+          q,
+          status: status as "" | Task["status"],
+          priority: priorityFilter,
+          sort,
+          dir,
+        },
+      }),
+    ]);
+    if (token !== ticket.current) return;
+    setPlans(rows);
+    setDetail((current) => (current?.plan.id === planId ? next : current));
   }
 
   useEffect(() => {
@@ -176,7 +223,12 @@ export function DiaryApp() {
 
   useEffect(() => {
     if (!selectedId) return;
+    if (skipFetch.current === selectedId) {
+      setDetailPending(false);
+      return;
+    }
     let cancelled = false;
+    setDetailPending(true);
     getPlanDetail({
       data: {
         planId: selectedId,
@@ -192,6 +244,9 @@ export function DiaryApp() {
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "계획을 열지 못했습니다.");
+      })
+      .finally(() => {
+        if (!cancelled) setDetailPending(false);
       });
     return () => {
       cancelled = true;
@@ -207,15 +262,8 @@ export function DiaryApp() {
     return [...keys];
   }, [plans, desk]);
 
-  async function run(action: () => Promise<void>) {
-    setError("");
-    setNotice("");
-    try {
-      await action();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "저장하지 못했습니다.");
-    }
-  }
+  const open = detail && detail.plan.id === selectedId ? detail : null;
+  const selectedPlan = plans.find((plan) => plan.id === selectedId) ?? null;
 
   return (
     <main className="mx-auto min-h-screen max-w-6xl px-4 py-6 sm:px-6">
@@ -232,8 +280,13 @@ export function DiaryApp() {
           {error}
         </p>
       ) : null}
-      {notice ? (
-        <p className="mb-4 rounded-card border border-line bg-mine px-4 py-3 text-sm text-ink">{notice}</p>
+      {syncing || toast ? (
+        <p
+          className="fixed bottom-4 left-1/2 z-20 max-w-sm -translate-x-1/2 rounded-full border border-line bg-surface px-4 py-2 text-center text-sm text-ink shadow-sm"
+          role="status"
+        >
+          {syncing ? "화면에 먼저 반영했습니다. 서버에 남기는 중" : toast}
+        </p>
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-[18rem_minmax(0,1fr)]">
@@ -267,72 +320,155 @@ export function DiaryApp() {
           <PlanGroup title="다른 사람 기록" plans={others} selectedId={selectedId} onSelect={setSelectedId} />
 
           <NewPlanForm
-            onCreate={(title) =>
-              run(async () => {
-                const start = today();
-                const created = await createPlan({
-                  data: {
-                    workspaceKey: desk,
-                    title,
-                    periodStart: start,
-                    periodEnd: start,
-                    priority: "2",
-                    successCriteria: "",
-                    expectedMinutes: null,
-                  },
-                });
-                await refreshPlans(created.id);
-                setSelectedId(created.id);
-              })
-            }
+            onCreate={(title) => {
+              const start = today();
+              const id = crypto.randomUUID();
+              const plan: Plan = {
+                id,
+                workspaceKey: desk,
+                title,
+                periodStart: start,
+                periodEnd: start,
+                priority: "2",
+                successCriteria: "",
+                expectedMinutes: null,
+                carriedConcentration: null,
+                carriedFromPlanId: null,
+                taskCount: 0,
+                doneCount: 0,
+              };
+              const snap = { plans, selectedId, detail };
+              skipFetch.current = id;
+              setPlans((rows) => [...rows, plan]);
+              setSelectedId(id);
+              setDetail({
+                plan,
+                revisions: [],
+                tasks: [],
+                executions: [],
+                reflection: null,
+                sort: { field: sort, dir, tieBreak: "id" },
+              });
+              setEditingPlan(false);
+              setTaskEditor(null);
+              say("계획을 올려 두었습니다");
+              commit(
+                async () => {
+                  await createPlan({
+                    data: {
+                      id,
+                      workspaceKey: desk,
+                      title,
+                      periodStart: start,
+                      periodEnd: start,
+                      priority: "2",
+                      successCriteria: "",
+                      expectedMinutes: null,
+                    },
+                  });
+                  if (skipFetch.current === id) skipFetch.current = null;
+                  try {
+                    await settle(id);
+                  } catch {
+                    /* already on screen */
+                  }
+                },
+                () => {
+                  if (skipFetch.current === id) skipFetch.current = null;
+                  setPlans(snap.plans);
+                  setSelectedId(snap.selectedId);
+                  setDetail(snap.detail);
+                },
+              );
+            }}
           />
         </aside>
 
         <section className="min-w-0">
-          {loading ? <p className="text-muted">기록을 불러오는 중</p> : null}
-          {!loading && detail ? (
-            <article className="space-y-5">
+          {loading && plans.length === 0 ? <p className="text-muted">기록을 불러오는 중</p> : null}
+          {!open && selectedPlan ? (
+            <p className="text-muted">{selectedPlan.title} 기록을 여는 중</p>
+          ) : null}
+          {open ? (
+            <article className={"space-y-5 transition-opacity duration-200 " + (detailPending ? "opacity-70" : "opacity-100")}>
               <PlanCard
-                plan={detail.plan}
-                revisions={detail.revisions}
+                plan={open.plan}
+                revisions={open.revisions}
                 editing={editingPlan}
-                mine={detail.plan.workspaceKey === desk}
+                mine={open.plan.workspaceKey === desk}
                 onEdit={() => setEditingPlan((value) => !value)}
-                onDelete={() =>
-                  run(async () => {
-                    const title = detail.plan.title;
-                    if (!window.confirm(`「${title}」과 그 할 일, 실행, 회고를 삭제합니다. 되돌릴 수 없습니다.`)) return;
-                    await deletePlan({ data: { planId: detail.plan.id } });
-                    setEditingPlan(false);
-                    const rows = await listPlans();
-                    setPlans(rows);
-                    const next =
-                      rows.find((row) => row.workspaceKey === desk)?.id ?? rows[0]?.id ?? null;
-                    setSelectedId(next);
-                    if (next) await refreshDetail(next);
-                    else setDetail(null);
-                    setNotice(`「${title}」을 삭제했습니다.`);
-                  })
-                }
-                onSave={(input) =>
-                  run(async () => {
-                    await updatePlan({ data: { ...input, planId: detail.plan.id } });
-                    setEditingPlan(false);
-                    await refreshPlans(detail.plan.id);
-                    await refreshDetail(detail.plan.id);
-                  })
-                }
+                onDelete={() => {
+                  const title = open.plan.title;
+                  if (!window.confirm(`「${title}」과 그 할 일, 실행, 회고를 삭제합니다. 되돌릴 수 없습니다.`)) return;
+                  const snap = { plans, selectedId, detail, editingPlan };
+                  const next =
+                    plans.find((row) => row.id !== open.plan.id && row.workspaceKey === desk)?.id ??
+                    plans.find((row) => row.id !== open.plan.id)?.id ??
+                    null;
+                  setPlans((rows) => rows.filter((row) => row.id !== open.plan.id));
+                  setEditingPlan(false);
+                  setTaskEditor(null);
+                  setSelectedId(next);
+                  if (!next) setDetail(null);
+                  say(`「${title}」을 치웠습니다`);
+                  commit(
+                    async () => {
+                      await deletePlan({ data: { planId: open.plan.id } });
+                    },
+                    () => {
+                      setPlans(snap.plans);
+                      setSelectedId(snap.selectedId);
+                      setDetail(snap.detail);
+                      setEditingPlan(snap.editingPlan);
+                    },
+                  );
+                }}
+                onSave={(input) => {
+                  const previous = open.plan;
+                  const snap = { plans, detail, editingPlan };
+                  const nextPlan: Plan = { ...previous, ...input };
+                  const revision: Revision = {
+                    id: crypto.randomUUID(),
+                    revisionNo: (open.revisions[0]?.revisionNo ?? 0) + 1,
+                    title: previous.title,
+                    periodStart: previous.periodStart,
+                    periodEnd: previous.periodEnd,
+                    priority: previous.priority,
+                    successCriteria: previous.successCriteria,
+                    expectedMinutes: previous.expectedMinutes,
+                    revisedAt: new Date().toISOString(),
+                  };
+                  setEditingPlan(false);
+                  setDetail({ ...open, plan: nextPlan, revisions: [revision, ...open.revisions] });
+                  setPlans((rows) => rows.map((row) => (row.id === nextPlan.id ? { ...row, ...nextPlan } : row)));
+                  say("고친 내용을 올려 두었습니다");
+                  commit(
+                    async () => {
+                      await updatePlan({ data: { ...input, planId: previous.id } });
+                      try {
+                        await settle(previous.id);
+                      } catch {
+                        /* already on screen */
+                      }
+                    },
+                    () => {
+                      setPlans(snap.plans);
+                      setDetail(snap.detail);
+                      setEditingPlan(true);
+                    },
+                  );
+                }}
               />
 
               <TaskBoard
-                tasks={detail.tasks}
-                sortLabel={`${detail.sort.field} ${detail.sort.dir}, 동률은 ${detail.sort.tieBreak}`}
-                q={q}
+                tasks={open.tasks}
+                sortLabel={`${open.sort.field} ${open.sort.dir}, 동률은 ${open.sort.tieBreak}`}
+                q={qInput}
                 status={status}
                 priority={priorityFilter}
                 sort={sort}
                 dir={dir}
-                onQ={setQ}
+                onQ={setQInput}
                 onStatus={setStatus}
                 onPriority={setPriorityFilter}
                 onSort={setSort}
@@ -351,43 +487,152 @@ export function DiaryApp() {
                   setTaskDraft(draftFromTask(task));
                 }}
                 onCancel={() => setTaskEditor(null)}
-                onSave={() =>
-                  run(async () => {
-                    const payload = {
-                      planId: detail.plan.id,
-                      title: taskDraft.title,
-                      taskDate: taskDraft.taskDate,
-                      deadline: taskDraft.deadlineNull ? null : taskDraft.deadline,
-                      priority: taskDraft.priority,
-                      tags: taskDraft.tags
-                        .split(",")
-                        .map((tag) => tag.trim())
-                        .filter(Boolean),
-                      expectedMinutes: taskDraft.expectedNull ? null : Number(taskDraft.expected || 0),
-                      note: taskDraft.noteMode === "null" ? null : taskDraft.noteMode === "empty" ? "" : taskDraft.note,
-                      status: taskDraft.status,
-                      progressMark: taskDraft.progressMark,
-                    };
-                    if (taskEditor === "new") await createTask({ data: payload });
-                    else if (taskEditor) await updateTask({ data: { ...payload, taskId: taskEditor } });
-                    setTaskEditor(null);
-                    await refreshPlans(detail.plan.id);
-                    await refreshDetail(detail.plan.id);
-                  })
-                }
-                onDelete={(taskId) =>
-                  run(async () => {
-                    await deleteTask({ data: { taskId } });
-                    await refreshPlans(detail.plan.id);
-                    await refreshDetail(detail.plan.id);
-                  })
-                }
-                onRevert={(taskId) =>
-                  run(async () => {
-                    await revertTask({ data: { taskId } });
-                    await refreshDetail(detail.plan.id);
-                  })
-                }
+                onSave={() => {
+                  if (!taskEditor) return;
+                  const editor = taskEditor;
+                  const snap = { detail, plans, taskEditor, taskDraft };
+                  const payload = {
+                    planId: open.plan.id,
+                    title: taskDraft.title,
+                    taskDate: taskDraft.taskDate,
+                    deadline: taskDraft.deadlineNull ? null : taskDraft.deadline,
+                    priority: taskDraft.priority,
+                    tags: taskDraft.tags
+                      .split(",")
+                      .map((tag) => tag.trim())
+                      .filter(Boolean),
+                    expectedMinutes: taskDraft.expectedNull ? null : Number(taskDraft.expected || 0),
+                    note: taskDraft.noteMode === "null" ? null : taskDraft.noteMode === "empty" ? "" : taskDraft.note,
+                    status: taskDraft.status,
+                    progressMark: taskDraft.progressMark,
+                  };
+                  const task: Task = {
+                    id: editor === "new" ? crypto.randomUUID() : editor,
+                    planId: open.plan.id,
+                    title: payload.title,
+                    taskDate: payload.taskDate,
+                    deadline: payload.deadline,
+                    priority: payload.priority,
+                    tags: payload.tags,
+                    expectedMinutes: payload.expectedMinutes,
+                    note: payload.note,
+                    status: payload.status,
+                    progressMark: payload.progressMark,
+                  };
+                  const was = editor === "new" ? null : open.tasks.find((row) => row.id === task.id);
+                  setTaskEditor(null);
+                  setDetail({
+                    ...open,
+                    plan: {
+                      ...open.plan,
+                      taskCount: open.plan.taskCount + (editor === "new" ? 1 : 0),
+                      doneCount:
+                        open.plan.doneCount +
+                        (task.status === "done" ? 1 : 0) -
+                        (was?.status === "done" ? 1 : 0),
+                    },
+                    tasks: editor === "new" ? [...open.tasks, task] : open.tasks.map((row) => (row.id === task.id ? task : row)),
+                  });
+                  setPlans((rows) =>
+                    rows.map((row) =>
+                      row.id === open.plan.id
+                        ? {
+                            ...row,
+                            taskCount: row.taskCount + (editor === "new" ? 1 : 0),
+                            doneCount: row.doneCount + (task.status === "done" ? 1 : 0) - (was?.status === "done" ? 1 : 0),
+                          }
+                        : row,
+                    ),
+                  );
+                  say(editor === "new" ? "할 일을 올려 두었습니다" : "할 일을 고쳐 두었습니다");
+                  commit(
+                    async () => {
+                      if (editor === "new") await createTask({ data: { ...payload, id: task.id } });
+                      else await updateTask({ data: { ...payload, taskId: task.id } });
+                      try {
+                        await settle(open.plan.id);
+                      } catch {
+                        /* already on screen */
+                      }
+                    },
+                    () => {
+                      setDetail(snap.detail);
+                      setPlans(snap.plans);
+                      setTaskEditor(snap.taskEditor);
+                      setTaskDraft(snap.taskDraft);
+                    },
+                  );
+                }}
+                onDelete={(taskId) => {
+                  const snap = { detail, plans };
+                  const task = open.tasks.find((row) => row.id === taskId);
+                  setDetail({
+                    ...open,
+                    tasks: open.tasks.filter((row) => row.id !== taskId),
+                    plan: {
+                      ...open.plan,
+                      taskCount: Math.max(0, open.plan.taskCount - 1),
+                      doneCount: task?.status === "done" ? Math.max(0, open.plan.doneCount - 1) : open.plan.doneCount,
+                    },
+                  });
+                  setPlans((rows) =>
+                    rows.map((row) =>
+                      row.id === open.plan.id
+                        ? {
+                            ...row,
+                            taskCount: Math.max(0, row.taskCount - 1),
+                            doneCount: task?.status === "done" ? Math.max(0, row.doneCount - 1) : row.doneCount,
+                          }
+                        : row,
+                    ),
+                  );
+                  if (taskEditor === taskId) setTaskEditor(null);
+                  say("할 일을 치웠습니다");
+                  commit(
+                    async () => {
+                      await deleteTask({ data: { taskId } });
+                      try {
+                        await settle(open.plan.id);
+                      } catch {
+                        /* already on screen */
+                      }
+                    },
+                    () => {
+                      setDetail(snap.detail);
+                      setPlans(snap.plans);
+                    },
+                  );
+                }}
+                onRevert={(taskId) => {
+                  const snap = { detail, plans };
+                  setDetail({
+                    ...open,
+                    tasks: open.tasks.map((row) =>
+                      row.id === taskId
+                        ? { ...row, status: "doing", progressMark: row.progressMark === "done" ? "half_mine" : row.progressMark }
+                        : row,
+                    ),
+                    plan: {
+                      ...open.plan,
+                      doneCount: Math.max(0, open.plan.doneCount - 1),
+                    },
+                  });
+                  say("다시 진행으로 돌려 두었습니다");
+                  commit(
+                    async () => {
+                      await revertTask({ data: { taskId } });
+                      try {
+                        await settle(open.plan.id);
+                      } catch {
+                        /* already on screen */
+                      }
+                    },
+                    () => {
+                      setDetail(snap.detail);
+                      setPlans(snap.plans);
+                    },
+                  );
+                }}
                 onComplete={(taskId) => {
                   if (inflight.current.has(taskId)) return;
                   inflight.current.add(taskId);
@@ -395,44 +640,138 @@ export function DiaryApp() {
                   completeKeys.current[taskId] = key;
                   const started = new Date();
                   const ended = new Date(started.getTime() + actualMinutes * 60_000);
-                  void run(async () => {
-                    try {
-                      await completeTask({
-                        data: {
-                          taskId,
-                          idempotencyKey: key,
-                          startedAt: started.toISOString(),
-                          endedAt: ended.toISOString(),
-                          actualMinutes,
-                          actor: "본인",
-                        },
-                      });
-                      await refreshPlans(detail.plan.id);
-                      await refreshDetail(detail.plan.id);
-                    } finally {
-                      inflight.current.delete(taskId);
-                    }
+                  const snap = { detail, plans };
+                  const task = open.tasks.find((row) => row.id === taskId);
+                  setDetail({
+                    ...open,
+                    tasks: open.tasks.map((row) =>
+                      row.id === taskId ? { ...row, status: "done", progressMark: "done" } : row,
+                    ),
+                    plan: {
+                      ...open.plan,
+                      doneCount: open.plan.doneCount + (task?.status === "done" ? 0 : 1),
+                    },
+                    executions: [
+                      ...open.executions,
+                      {
+                        id: key,
+                        taskId,
+                        startedAt: started.toISOString(),
+                        endedAt: ended.toISOString(),
+                        actualMinutes,
+                        actor: "본인",
+                        idempotencyKey: key,
+                      },
+                    ],
                   });
+                  say("완료로 남겨 두었습니다");
+                  commit(
+                    async () => {
+                      try {
+                        await completeTask({
+                          data: {
+                            taskId,
+                            idempotencyKey: key,
+                            startedAt: started.toISOString(),
+                            endedAt: ended.toISOString(),
+                            actualMinutes,
+                            actor: "본인",
+                          },
+                        });
+                        try {
+                          await settle(open.plan.id);
+                        } catch {
+                          /* already on screen */
+                        }
+                      } finally {
+                        inflight.current.delete(taskId);
+                      }
+                    },
+                    () => {
+                      inflight.current.delete(taskId);
+                      setDetail(snap.detail);
+                      setPlans(snap.plans);
+                    },
+                  );
                 }}
               />
 
-              <ExecutionList executions={detail.executions} tasks={detail.tasks} planExpected={detail.plan.expectedMinutes} />
+              <ExecutionList executions={open.executions} tasks={open.tasks} planExpected={open.plan.expectedMinutes} />
               <ReflectionPanel
-                plan={detail.plan}
-                reflection={detail.reflection}
-                onSave={(input) =>
-                  run(async () => {
-                    const saved = await saveReflection({ data: { planId: detail.plan.id, ...input } });
-                    const rows = await refreshPlans();
-                    await refreshDetail(detail.plan.id);
-                    const next = rows.find((plan) => plan.id === saved.next_plan_id);
-                    setNotice(
-                      next
-                        ? `회고를 이 계획에 저장했습니다. 다음 계획 「${next.title}」에도 그 문장과 집중도를 넣었습니다. 왼쪽 「회고에서 넘긴 다음 계획」에서 여세요.`
-                        : "회고를 저장했습니다. 왼쪽 「회고에서 넘긴 다음 계획」에서 넘긴 문장을 확인하세요.",
-                    );
-                  })
-                }
+                plan={open.plan}
+                reflection={open.reflection}
+                onSave={(input) => {
+                  const plan = open.plan;
+                  const snap = { detail, plans };
+                  const nextStart = addDays(plan.periodEnd, 1);
+                  const nextEnd = addDays(plan.periodEnd, 7);
+                  const carriedTitle = input.nextPlanNote.slice(0, 80);
+                  const reflection: Reflection = {
+                    ...(open.reflection ?? {
+                      id: crypto.randomUUID(),
+                      planId: plan.id,
+                      completedCount: open.tasks.filter((task) => task.status === "done").length,
+                      taskCount: open.tasks.length,
+                      plannedDayCount: 1,
+                      reflectedDayCount: 0,
+                      unreflectedDayCount: 0,
+                      executionCount: open.executions.length,
+                      expectedMinutes: null,
+                      actualMinutes: null,
+                    }),
+                    concentration: input.concentration,
+                    body: input.body,
+                    nextPlanNote: input.nextPlanNote,
+                  };
+                  setDetail({ ...open, reflection });
+                  setPlans((rows) => {
+                    const existing = rows.find((row) => row.carriedFromPlanId === plan.id);
+                    if (existing) {
+                      return rows.map((row) =>
+                        row.id === existing.id
+                          ? {
+                              ...row,
+                              title: carriedTitle,
+                              periodStart: nextStart,
+                              periodEnd: nextEnd,
+                              successCriteria: input.nextPlanNote,
+                              carriedConcentration: input.concentration,
+                            }
+                          : row,
+                      );
+                    }
+                    const created: Plan = {
+                      id: crypto.randomUUID(),
+                      workspaceKey: plan.workspaceKey,
+                      title: carriedTitle,
+                      periodStart: nextStart,
+                      periodEnd: nextEnd,
+                      priority: plan.priority,
+                      successCriteria: input.nextPlanNote,
+                      expectedMinutes: null,
+                      carriedConcentration: input.concentration,
+                      carriedFromPlanId: plan.id,
+                      taskCount: 0,
+                      doneCount: 0,
+                    };
+                    return [...rows, created];
+                  });
+                  say("회고를 남기고, 다음 주 계획에도 올려 두었습니다");
+                  commit(
+                    async () => {
+                      await saveReflection({ data: { planId: plan.id, ...input } });
+                      try {
+                        await settle(plan.id);
+                      } catch {
+                        /* already on screen */
+                      }
+                    },
+                    () => {
+                      setDetail(snap.detail);
+                      setPlans(snap.plans);
+                    },
+                  );
+                }}
               />
             </article>
           ) : null}
@@ -555,6 +894,7 @@ function PlanCard({
   const [expectedNull, setExpectedNull] = useState(plan.expectedMinutes === null);
 
   useEffect(() => {
+    if (editing) return;
     setTitle(plan.title);
     setPeriodStart(plan.periodStart);
     setPeriodEnd(plan.periodEnd);
@@ -562,7 +902,7 @@ function PlanCard({
     setSuccessCriteria(plan.successCriteria);
     setExpected(plan.expectedMinutes === null ? "" : String(plan.expectedMinutes));
     setExpectedNull(plan.expectedMinutes === null);
-  }, [plan]);
+  }, [editing, plan.id, plan.title, plan.periodStart, plan.periodEnd, plan.priority, plan.successCriteria, plan.expectedMinutes]);
 
   const latest = revisions[0];
 
@@ -972,7 +1312,7 @@ function ReflectionPanel({
     setConcentration(reflection.concentration);
     setBody(reflection.body);
     setNextPlanNote(reflection.nextPlanNote);
-  }, [reflection]);
+  }, [reflection?.id, reflection?.body, reflection?.concentration, reflection?.nextPlanNote]);
 
   const gap =
     reflection && reflection.expectedMinutes !== null && reflection.actualMinutes !== null
