@@ -1,4 +1,5 @@
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { bearer, genericOAuth } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { getCookie } from "@tanstack/react-start/server";
@@ -6,6 +7,11 @@ import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { ensureDbReady, getPglite } from "../db";
 import { emailAndPasswordEnabled } from "./email-password";
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  validatePasswordPolicy,
+} from "./password-policy";
 import { GATE_PROVIDER_ID, gateIdentitySessions } from "./gate-session.server";
 import { GROK_PROVIDERS } from "./providers";
 import { pgliteDialect } from "./pglite-dialect";
@@ -151,8 +157,8 @@ export const auth = betterAuth({
     ? {
         emailAndPassword: {
           enabled: true,
-          minPasswordLength: 8,
-          maxPasswordLength: 128,
+          minPasswordLength: PASSWORD_MIN_LENGTH,
+          maxPasswordLength: PASSWORD_MAX_LENGTH,
         },
       }
     : {}),
@@ -171,6 +177,26 @@ export const auth = betterAuth({
       account_data: { name: "__Host-grok-auth.account_data" },
       dont_remember: { name: "__Host-grok-auth.dont_remember" },
     },
+  },
+
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === "/sign-up/email") {
+        const body = ctx.body as { password?: unknown } | undefined;
+        const pw = typeof body?.password === "string" ? body.password : "";
+        const policyError = validatePasswordPolicy(pw);
+        if (policyError) {
+          throw new APIError("BAD_REQUEST", { message: policyError });
+        }
+      } else if (ctx.path === "/change-password") {
+        const body = ctx.body as { newPassword?: unknown } | undefined;
+        const pw = typeof body?.newPassword === "string" ? body.newPassword : "";
+        const policyError = validatePasswordPolicy(pw);
+        if (policyError) {
+          throw new APIError("BAD_REQUEST", { message: policyError });
+        }
+      }
+    }),
   },
 
   plugins: [

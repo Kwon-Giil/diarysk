@@ -243,6 +243,51 @@ export async function withUserDb<T>(
   });
 }
 
+/**
+ * Run a transaction with `app.recovery_lookup = 'on'` (transaction-local) for
+ * unauthenticated account recovery lookups/resets on `user_recovery_keys`.
+ */
+export async function withRecoveryDb<T>(fn: (sql: Sql) => Promise<T>): Promise<T> {
+  if (typeof window !== "undefined") {
+    throw new Error("@/lib/db is server-only");
+  }
+
+  if (dbSource === "neon") {
+    const pool = await getNeonPool();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.recovery_lookup', 'on', true)");
+      const txSql = toSql(async <R>(text: string, params: unknown[]) => {
+        const res = await client.query(text, params);
+        return res.rows as R[];
+      });
+      const result = await fn(txSql);
+      await client.query("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  const pg = await getPglite();
+  return pg.transaction(async (tx) => {
+    await tx.query("select set_config('app.recovery_lookup', 'on', true)");
+    const txSql = toSql(async <R>(text: string, params: unknown[]) => {
+      const res = await tx.query<R>(text, params);
+      return res.rows;
+    });
+    return fn(txSql);
+  });
+}
+
 export async function getPglite(): Promise<import("@electric-sql/pglite").PGlite> {
   if (dbSource !== "pglite") {
     throw new Error("getPglite() is only available on the PGLite fallback (no DATABASE_URL)");
