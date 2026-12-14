@@ -8,6 +8,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
+import { AccountPanel } from "@/components/account-panel";
 import {
   completeTask,
   createPlan,
@@ -30,7 +31,7 @@ import {
 const DESK_KEY = "pds-desk";
 const DEFAULT_DESK = "desk-self";
 const NOTICE =
-  "지금은 로그인이 없어 집계 값은 누구나 볼 수 있습니다. 남은 회고 내용은 민감 정보로 표시합니다.";
+  "로그인한 본인 계정의 계획·할 일·회고만 조회·수정할 수 있습니다. 회고 내용은 민감 정보로 관리됩니다.";
 
 const MARK_LABEL: Record<Task["progressMark"], string> = {
   empty: "아예 안 함",
@@ -286,8 +287,9 @@ export function DiaryApp() {
       <aside className="space-y-4 border-line bg-rail px-3 py-4 lg:min-h-screen lg:border-r">
         <div className="px-2">
           <p className="text-xs font-semibold tracking-wide text-muted">PLAN–DO–SEE</p>
-          <p className="mt-1 text-sm text-ink">서버에 남는 기록</p>
+          <p className="mt-1 text-sm text-ink">계정별 보호 기록</p>
         </div>
+        <AccountPanel />
         <label className="block px-2">
           <span className="text-xs font-medium text-muted">책상</span>
           <select
@@ -385,7 +387,7 @@ export function DiaryApp() {
               <h1 className="text-xl font-semibold text-ink">계획 · 할 일 · 회고</h1>
             </div>
             <p className="max-w-md text-xs leading-relaxed text-muted">
-              로그인 전이라 집계는 공개이고, 회고 문장만 민감으로 표시합니다. 책상 키는 이 브라우저에 남습니다.
+              로그인한 본인 계정의 기록만 서버·DB(RLS)에서 격리되어 조회됩니다.
             </p>
           </header>
           {error ? (
